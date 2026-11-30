@@ -1,0 +1,80 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  overflow: hidden;
+  background: #060710;
+  font-family: 'Segoe UI', sans-serif;
+}
+
+#renderCanvas {
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  touch-action: none;
+}
+
+#hud {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  background: rgba(10, 12, 24, 0.78);
+  backdrop-filter: blur(8px);
+  border-left: 4px solid #00f0ff;
+  border-radius: 6px;
+  padding: 14px 18px;
+  color: #fff;
+  user-select: none;
+  box-shadow: 0 0 25px rgba(0, 240, 255, 0.2);
+}
+
+.brand {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: #00f0ff;
+  margin-bottom: 8px;
+}
+
+.stat {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+#drift {
+  color: #ff2a85;
+}
+
+#nitro, #bestLap {
+  color: #00f0ff;
+}
+
+.actions {
+  margin-top: 10px;
+}
+
+button {
+  background: #181c30;
+  color: #fff;
+  border: 1px solid #00f0ff;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #00f0ff;
+  color: #060710;
+}
+
+.hint {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #9aa5c4;
+}
