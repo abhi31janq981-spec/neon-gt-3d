@@ -1,284 +1,226 @@
 const canvas = document.getElementById("renderCanvas");
-const engine = new BABYLON.Engine(canvas, true);
+const gl = canvas.getContext("webgl", { antialias: true });
 
-function createScene() {
-  const scene = new BABYLON.Scene(engine);
-  scene.clearColor = new BABYLON.Color4(0.02, 0.03, 0.07, 1.0);
-  scene.fogMode = BABYLON.Scene.FOGMODE_EXP2;
-  scene.fogDensity = 0.0075;
-  scene.fogColor = new BABYLON.Color3(0.02, 0.03, 0.07);
-
-  // PBR Environment & Neon Glow Bloom
-  const envTex = BABYLON.CubeTexture.CreateFromPrefilteredData(
-    "https://babylonjs.com",
-    scene
-  );
-  scene.environmentTexture = envTex;
-  scene.environmentIntensity = 0.7;
-
-  const glow = new BABYLON.GlowLayer("glow", scene);
-  glow.intensity = 0.85;
-
-  // Lighting
-  const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), scene);
-  hemi.intensity = 0.45;
-  hemi.diffuse = new BABYLON.Color3(0.4, 0.6, 1.0);
-
-  const dirLight = new BABYLON.DirectionalLight("dir", new BABYLON.Vector3(-0.5, -1, -0.4), scene);
-  dirLight.intensity = 0.9;
-
-  // PBR Wet Asphalt Ground
-  const ground = BABYLON.MeshBuilder.CreateGround("ground", { width: 600, height: 600 }, scene);
-  const roadMat = new BABYLON.PBRMaterial("roadMat", scene);
-  roadMat.albedoColor = new BABYLON.Color3(0.06, 0.07, 0.09);
-  roadMat.metallic = 0.25;
-  roadMat.roughness = 0.22;
-  ground.material = roadMat;
-
-  // Glowing Neon Materials
-  const cyanMat = new BABYLON.StandardMaterial("cyanMat", scene);
-  cyanMat.emissiveColor = new BABYLON.Color3(0.0, 0.95, 1.0);
-
-  const pinkMat = new BABYLON.StandardMaterial("pinkMat", scene);
-  pinkMat.emissiveColor = new BABYLON.Color3(1.0, 0.12, 0.55);
-
-  const goldMat = new BABYLON.StandardMaterial("goldMat", scene);
-  goldMat.emissiveColor = new BABYLON.Color3(1.0, 0.82, 0.15);
-
-  const buildingMat = new BABYLON.PBRMaterial("bMat", scene);
-  buildingMat.albedoColor = new BABYLON.Color3(0.05, 0.06, 0.1);
-  buildingMat.metallic = 0.6;
-  buildingMat.roughness = 0.35;
-
-  for (let i = 0; i < 32; i++) {
-    const angle = (i / 32) * Math.PI * 2;
-    const isCyan = i % 2 === 0;
-
-    // Inner Drift Track Markers
-    const post = BABYLON.MeshBuilder.CreateCylinder("post" + i, { height: 2.6, diameter: 0.7 }, scene);
-    post.position.set(Math.cos(angle) * 42, 1.3, Math.sin(angle) * 42);
-    post.material = isCyan ? cyanMat : pinkMat;
-
-    // Outer Cyberpunk Skyscrapers
-    const dist = 105 + (i % 3) * 24;
-    const h = 24 + (i % 5) * 14;
-    const tower = BABYLON.MeshBuilder.CreateBox("tower" + i, { width: 14, height: h, depth: 14 }, scene);
-    tower.position.set(Math.cos(angle) * dist, h / 2, Math.sin(angle) * dist);
-    tower.material = buildingMat;
-
-    const neonBand = BABYLON.MeshBuilder.CreateBox("band" + i, { width: 14.4, height: 0.8, depth: 14.4 }, scene);
-    neonBand.position.set(Math.cos(angle) * dist, h - 2, Math.sin(angle) * dist);
-    neonBand.material = isCyan ? cyanMat : pinkMat;
+const Mat4 = {
+  perspective(fov, aspect, near, far) {
+    const f = 1.0 / Math.tan(fov / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0, 0, f, 0, 0,
+      0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0
+    ]);
+  },
+  lookAt(ex, ey, ez, tx, ty, tz) {
+    let zx = ex - tx, zy = ey - ty, zz = ez - tz;
+    let len = Math.hypot(zx, zy, zz);
+    zx /= len; zy /= len; zz /= len;
+    let xx = zz, xy = 0, xz = -zx;
+    len = Math.hypot(xx, xy, xz);
+    xx /= len; xy /= len; xz /= len;
+    const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    return new Float32Array([
+      xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+      -(xx * ex + xy * ey + xz * ez),
+      -(yx * ex + yy * ey + yz * ez),
+      -(zx * ex + zy * ey + zz * ez), 1
+    ]);
+  },
+  model(x, y, z, rotY, rotZ, sx, sy, sz) {
+    const cy = Math.cos(rotY), sy_ = Math.sin(rotY);
+    const cz = Math.cos(rotZ), sz_ = Math.sin(rotZ);
+    return new Float32Array([
+      (cy * cz) * sx, sz_ * sx, (-sy_ * cz) * sx, 0,
+      (-cy * sz_) * sy, cz * sy, (sy_ * sz_) * sy, 0,
+      sy_ * sz, 0, cy * sz, 0, x, y, z, 1
+    ]);
   }
+};
 
-  // 4 Neon Checkpoint Gates Around the Circuit
-  const gateCoords = [
-    { x: 68, z: 0, rot: 0 },
-    { x: 0, z: -68, rot: Math.PI / 2 },
-    { x: -68, z: 0, rot: 0 },
-    { x: 0, z: 68, rot: Math.PI / 2 }
-  ];
-  let currentGate = 0;
-
-  const gateLeft = BABYLON.MeshBuilder.CreateBox("gL", { width: 1.2, height: 7, depth: 1.2 }, scene);
-  const gateRight = BABYLON.MeshBuilder.CreateBox("gR", { width: 1.2, height: 7, depth: 1.2 }, scene);
-  const gateTop = BABYLON.MeshBuilder.CreateBox("gT", { width: 22, height: 0.8, depth: 1.2 }, scene);
-  gateLeft.material = goldMat;
-  gateRight.material = goldMat;
-  gateTop.material = goldMat;
-
-  function placeGate(idx) {
-    const g = gateCoords[idx];
-    const cos = Math.cos(g.rot);
-    const sin = Math.sin(g.rot);
-    gateLeft.position.set(g.x - cos * 10, 3.5, g.z + sin * 10);
-    gateRight.position.set(g.x + cos * 10, 3.5, g.z - sin * 10);
-    gateTop.position.set(g.x, 7.2, g.z);
-    gateTop.rotation.y = g.rot;
+const vsSource = `
+  attribute vec3 aPos; attribute vec3 aNorm;
+  uniform mat4 uProj, uView, uModel;
+  varying vec3 vNorm, vWorldPos;
+  void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNorm = mat3(uModel) * aNorm;
+    gl_Position = uProj * uView * wp;
   }
-  placeGate(currentGate);
+`;
 
-  // Detailed PBR Metallic Sports Car
-  const carRoot = new BABYLON.TransformNode("carRoot", scene);
-  carRoot.position.set(0, 0, 68);
-
-  const carPaint = new BABYLON.PBRMaterial("carPaint", scene);
-  carPaint.albedoColor = new BABYLON.Color3(0.85, 0.08, 0.18);
-  carPaint.metallic = 0.85;
-  carPaint.roughness = 0.18;
-
-  const glassMat = new BABYLON.PBRMaterial("glassMat", scene);
-  glassMat.albedoColor = new BABYLON.Color3(0.02, 0.03, 0.05);
-  glassMat.metallic = 0.9;
-  glassMat.roughness = 0.08;
-
-  const body = BABYLON.MeshBuilder.CreateBox("body", { width: 2.1, height: 0.65, depth: 4.5 }, scene);
-  body.position.y = 0.65;
-  body.material = carPaint;
-  body.parent = carRoot;
-
-  const hood = BABYLON.MeshBuilder.CreateBox("hood", { width: 1.9, height: 0.25, depth: 1.5 }, scene);
-  hood.position.set(0, 0.98, 1.2);
-  hood.material = carPaint;
-  hood.parent = carRoot;
-
-  const cabin = BABYLON.MeshBuilder.CreateBox("cabin", { width: 1.65, height: 0.55, depth: 2.0 }, scene);
-  cabin.position.set(0, 1.22, -0.25);
-  cabin.material = glassMat;
-  cabin.parent = carRoot;
-
-  const wing = BABYLON.MeshBuilder.CreateBox("wing", { width: 2.15, height: 0.1, depth: 0.45 }, scene);
-  wing.position.set(0, 1.28, -2.05);
-  wing.material = cyanMat;
-  wing.parent = carRoot;
-  const headMat = new BABYLON.StandardMaterial("headMat", scene);
-  headMat.emissiveColor = new BABYLON.Color3(0.95, 0.98, 1.0);
-  const headLights = BABYLON.MeshBuilder.CreateBox("hl", { width: 1.8, height: 0.16, depth: 0.1 }, scene);
-  headLights.position.set(0, 0.68, 2.26);
-  headLights.material = headMat;
-  headLights.parent = carRoot;
-
-  const tailLights = BABYLON.MeshBuilder.CreateBox("tl", { width: 1.85, height: 0.16, depth: 0.1 }, scene);
-  tailLights.position.set(0, 0.72, -2.26);
-  tailLights.material = pinkMat;
-  tailLights.parent = carRoot;
-
-  // 4 Spinning Wheels
-  const wheelMat = new BABYLON.PBRMaterial("wheelMat", scene);
-  wheelMat.albedoColor = new BABYLON.Color3(0.08, 0.08, 0.09);
-  wheelMat.roughness = 0.6;
-
-  const wheels = [];
-  const wheelCoords = [
-    [-1.08, 0.42, 1.35],
-    [1.08, 0.42, 1.35],
-    [-1.08, 0.42, -1.35],
-    [1.08, 0.42, -1.35]
-  ];
-  wheelCoords.forEach(([wx, wy, wz], idx) => {
-    const w = BABYLON.MeshBuilder.CreateCylinder("w" + idx, { height: 0.34, diameter: 0.84 }, scene);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(wx, wy, wz);
-    w.material = wheelMat;
-    w.parent = carRoot;
-    wheels.push(w);
-  });
-
-  // Smooth Chase Camera
-  const camera = new BABYLON.FollowCamera("chaseCam", new BABYLON.Vector3(0, 6, 56), scene);
-  camera.lockedTarget = carRoot;
-  camera.radius = 10.5;
-  camera.heightOffset = 3.6;
-  camera.rotationOffset = 180;
-  camera.cameraAcceleration = 0.08;
-  camera.maxCameraSpeed = 25;
-
-  // Physics, Lap Timer & Controls
-  let vx = 0, vz = 0, heading = Math.PI / 2;
-  let nitro = 100, driftScore = 0;
-  let lapStart = performance.now(), bestLap = null;
-  const keys = {};
-
-  function resetCar() {
-    carRoot.position.set(0, 0, 68);
-    vx = 0; vz = 0; heading = Math.PI / 2;
-    driftScore = 0; nitro = 100;
-    currentGate = 0;
-    placeGate(0);
-    lapStart = performance.now();
+const fsSource = `
+  precision mediump float;
+  uniform vec3 uColor, uCamPos, uCarPos, uCarDir;
+  uniform int uMatType;
+  varying vec3 vNorm, vWorldPos;
+  void main() {
+    vec3 N = normalize(vNorm);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 col = uColor;
+    if (uMatType == 1) {
+      col = uColor * 1.4;
+    } else {
+      vec3 moon = normalize(vec3(0.35, 0.85, 0.4));
+      float diff = max(dot(N, moon), 0.0);
+      vec3 toFrag = vWorldPos - (uCarPos + vec3(0.0, 0.8, 0.0));
+      float d = length(toFrag);
+      float spot = max(dot(normalize(toFrag), normalize(uCarDir)), 0.0);
+      float head = smoothstep(0.78, 0.96, spot) * clamp(1.0 - d / 48.0, 0.0, 1.0);
+      float spec = pow(max(dot(N, normalize(moon + V)), 0.0), 48.0) * 0.6;
+      col = col * (0.3 + 0.55 * diff) + vec3(0.5, 0.8, 1.0) * spec + (col + vec3(0.3)) * head * 1.5;
+    }
+    float fog = clamp((length(vWorldPos - uCamPos) - 45.0) / 145.0, 0.0, 1.0);
+    gl_FragColor = vec4(mix(col, vec3(0.02, 0.03, 0.07), fog), 1.0);
   }
+`;
 
-  window.addEventListener("keydown", (e) => {
-    keys[e.code] = true;
-    if (e.code === "KeyR") resetCar();
-  });
-  window.addEventListener("keyup", (e) => (keys[e.code] = false));
-  document.getElementById("restartBtn").addEventListener("click", (e) => {
-    e.target.blur();
-    resetCar();
-  });
+function mkShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, mkShader(gl.VERTEX_SHADER, vsSource));
+gl.attachShader(prog, mkShader(gl.FRAGMENT_SHADER, fsSource));
+gl.linkProgram(prog);
+gl.useProgram(prog);
 
-  // Main 60 FPS Loop
-  scene.onBeforeRenderObservable.add(() => {
-    const forward = keys["KeyW"] || keys["ArrowUp"];
-    const backward = keys["KeyS"] || keys["ArrowDown"];
-    const left = keys["KeyA"] || keys["ArrowLeft"];
-    const right = keys["KeyD"] || keys["ArrowRight"];
-    const handbrake = keys["Space"];
-    const boosting = (keys["ShiftLeft"] || keys["ShiftRight"]) && nitro > 1 && forward;
+const aPos = gl.getAttribLocation(prog, "aPos"), aNorm = gl.getAttribLocation(prog, "aNorm");
+const uProj = gl.getUniformLocation(prog, "uProj"), uView = gl.getUniformLocation(prog, "uView");
+const uModel = gl.getUniformLocation(prog, "uModel"), uColor = gl.getUniformLocation(prog, "uColor");
+const uCamPos = gl.getUniformLocation(prog, "uCamPos"), uCarPos = gl.getUniformLocation(prog, "uCarPos");
+const uCarDir = gl.getUniformLocation(prog, "uCarDir"), uMatType = gl.getUniformLocation(prog, "uMatType");
 
-    const dirX = Math.sin(heading);
-    const dirZ = Math.cos(heading);
-    const accel = boosting ? 0.055 : 0.032;
+const cubeVerts = new Float32Array([
+  -0.5,-0.5,0.5,0,0,1, 0.5,-0.5,0.5,0,0,1, 0.5,0.5,0.5,0,0,1, -0.5,-0.5,0.5,0,0,1, 0.5,0.5,0.5,0,0,1, -0.5,0.5,0.5,0,0,1,
+  0.5,-0.5,-0.5,0,0,-1, -0.5,-0.5,-0.5,0,0,-1, -0.5,0.5,-0.5,0,0,-1, 0.5,-0.5,-0.5,0,0,-1, -0.5,0.5,-0.5,0,0,-1, 0.5,0.5,-0.5,0,0,-1,
+  -0.5,0.5,0.5,0,1,0, 0.5,0.5,0.5,0,1,0, 0.5,0.5,-0.5,0,1,0, -0.5,0.5,0.5,0,1,0, 0.5,0.5,-0.5,0,1,0, -0.5,0.5,-0.5,0,1,0,
+  -0.5,-0.5,-0.5,0,-1,0, 0.5,-0.5,-0.5,0,-1,0, 0.5,-0.5,0.5,0,-1,0, -0.5,-0.5,-0.5,0,-1,0, 0.5,-0.5,0.5,0,-1,0, -0.5,-0.5,0.5,0,-1,0,
+  0.5,-0.5,0.5,1,0,0, 0.5,-0.5,-0.5,1,0,0, 0.5,0.5,-0.5,1,0,0, 0.5,-0.5,0.5,1,0,0, 0.5,0.5,-0.5,1,0,0, 0.5,0.5,0.5,1,0,0,
+  -0.5,-0.5,-0.5,-1,0,0, -0.5,-0.5,0.5,-1,0,0, -0.5,0.5,0.5,-1,0,0, -0.5,-0.5,-0.5,-1,0,0, -0.5,0.5,0.5,-1,0,0, -0.5,0.5,-0.5,-1,0,0
+]);
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, cubeVerts, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
+gl.enableVertexAttribArray(aNorm); gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 24, 12);
 
-    if (forward) { vx += dirX * accel; vz += dirZ * accel; }
-    if (backward) { vx -= dirX * 0.022; vz -= dirZ * 0.022; }
-    nitro = boosting ? Math.max(0, nitro - 0.45) : Math.min(100, nitro + 0.15);
-
-    const speed = Math.hypot(vx, vz);
-    if (speed > 0.05) {
-      const turnRate = handbrake ? 0.052 : 0.036;
-      const rev = (vx * dirX + vz * dirZ) >= 0 ? 1 : -1;
-      if (left) heading -= turnRate * rev;
-      if (right) heading += turnRate * rev;
-    }
-
-    const rightX = Math.cos(heading);
-    const rightZ = -Math.sin(heading);
-    const forwardVel = vx * dirX + vz * dirZ;
-    const lateralVel = vx * rightX + vz * rightZ;
-
-    const newForward = forwardVel * 0.986;
-    const newLateral = lateralVel * (handbrake ? 0.945 : 0.85);
-
-    vx = dirX * newForward + rightX * newLateral;
-    vz = dirZ * newForward + rightZ * newLateral;
-
-    carRoot.position.x += vx;
-    carRoot.position.z += vz;
-    carRoot.rotation.y = heading;
-    body.rotation.z = BABYLON.Scalar.Clamp(newLateral * 0.16, -0.14, 0.14);
-
-    wheels.forEach((w, idx) => {
-      w.rotation.x += forwardVel * 0.45;
-      if (idx < 2) w.rotation.y = left ? -0.35 : right ? 0.35 : 0;
-    });
-
-    // Checkpoint & Lap Detection
-    const target = gateCoords[currentGate];
-    const distToGate = Math.hypot(carRoot.position.x - target.x, carRoot.position.z - target.z);
-    if (distToGate < 13) {
-      if (currentGate === 3) {
-        const finishedTime = (performance.now() - lapStart) / 1000;
-        if (bestLap === null || finishedTime < bestLap) {
-          bestLap = finishedTime;
-          document.getElementById("bestLap").textContent = bestLap.toFixed(2) + "s";
-        }
-        lapStart = performance.now();
-        nitro = 100;
-      }
-      currentGate = (currentGate + 1) % 4;
-      placeGate(currentGate);
-    }
-
-    // Drift Score
-    const slip = Math.abs(newLateral);
-    if (slip > 0.12 && speed > 0.25) {
-      driftScore += Math.round(slip * 18);
-    } else if (driftScore > 0) {
-      driftScore = 0;
-    }
-
-    const elapsed = ((performance.now() - lapStart) / 1000).toFixed(1);
-    document.getElementById("speed").textContent = Math.round(speed * 155);
-    document.getElementById("lapTime").textContent = elapsed;
-    document.getElementById("drift").textContent = driftScore;
-    document.getElementById("nitro").textContent = Math.round(nitro);
-  });
-
-  return scene;
+function drawBox(x, y, z, rY, rZ, sx, sy, sz, col, mat = 0) {
+  gl.uniformMatrix4fv(uModel, false, Mat4.model(x, y, z, rY, rZ, sx, sy, sz));
+  gl.uniform3fv(uColor, col); gl.uniform1i(uMatType, mat);
+  gl.drawArrays(gl.TRIANGLES, 0, 36);
+}
+const buildings = [], bollards = [];
+for (let i = 0; i < 32; i++) {
+  const a = (i / 32) * Math.PI * 2, d = 105 + (i % 3) * 24, h = 24 + (i % 5) * 14;
+  buildings.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, h, cyan: i % 2 === 0 });
+  bollards.push({ x: Math.cos(a) * 42, z: Math.sin(a) * 42, cyan: i % 2 === 0 });
 }
 
-const scene = createScene();
-engine.runRenderLoop(() => scene.render());
-window.addEventListener("resize", () => engine.resize());
+const gates = [
+  { x: 68, z: 0, rot: 0 }, { x: 0, z: -68, rot: Math.PI / 2 },
+  { x: -68, z: 0, rot: 0 }, { x: 0, z: 68, rot: Math.PI / 2 }
+];
+let curGate = 0, lapStart = performance.now(), bestLap = null;
+
+let carX = 0, carZ = 68, vx = 0, vz = 0, heading = Math.PI / 2;
+let nitro = 100, driftScore = 0, camX = 0, camZ = 80;
+const keys = {};
+
+function resetCar() {
+  carX = 0; carZ = 68; vx = 0; vz = 0; heading = Math.PI / 2;
+  nitro = 100; driftScore = 0; curGate = 0; lapStart = performance.now();
+}
+window.addEventListener("keydown", (e) => { keys[e.code] = true; if (e.code === "KeyR") resetCar(); });
+window.addEventListener("keyup", (e) => (keys[e.code] = false));
+document.getElementById("restartBtn").addEventListener("click", (e) => { e.target.blur(); resetCar(); });
+
+function resize() {
+  canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+window.addEventListener("resize", resize); resize();
+gl.enable(gl.DEPTH_TEST); gl.clearColor(0.02, 0.03, 0.07, 1.0);
+
+function animate() {
+  requestAnimationFrame(animate);
+  const fwd = keys["KeyW"] || keys["ArrowUp"], back = keys["KeyS"] || keys["ArrowDown"];
+  const left = keys["KeyA"] || keys["ArrowLeft"], right = keys["KeyD"] || keys["ArrowRight"];
+  const drift = keys["Space"], boost = (keys["ShiftLeft"] || keys["ShiftRight"]) && nitro > 1 && fwd;
+
+  const dirX = -Math.sin(heading), dirZ = -Math.cos(heading);
+  const accel = boost ? 0.055 : 0.033;
+  if (fwd) { vx += dirX * accel; vz += dirZ * accel; }
+  if (back) { vx -= dirX * 0.022; vz -= dirZ * 0.022; }
+  nitro = boost ? Math.max(0, nitro - 0.45) : Math.min(100, nitro + 0.15);
+
+  const speed = Math.hypot(vx, vz);
+  if (speed > 0.05) {
+    const turn = drift ? 0.054 : 0.037;
+    const rev = (vx * dirX + vz * dirZ) >= 0 ? 1 : -1;
+    if (left) heading += turn * rev;
+    if (right) heading -= turn * rev;
+  }
+
+  const rX = Math.cos(heading), rZ = -Math.sin(heading);
+  const fVel = (vx * dirX + vz * dirZ) * 0.986;
+  const lVel = (vx * rX + vz * rZ) * (drift ? 0.945 : 0.85);
+  vx = dirX * fVel + rX * lVel; vz = dirZ * fVel + rZ * lVel;
+  carX += vx; carZ += vz;
+
+  const g = gates[curGate];
+  if (Math.hypot(carX - g.x, carZ - g.z) < 13) {
+    if (curGate === 3) {
+      const t = (performance.now() - lapStart) / 1000;
+      if (bestLap === null || t < bestLap) {
+        bestLap = t;
+        document.getElementById("bestLap").textContent = bestLap.toFixed(2) + "s";
+      }
+      lapStart = performance.now(); nitro = 100;
+    }
+    curGate = (curGate + 1) % 4;
+  }
+
+  const slip = Math.abs(lVel);
+  driftScore = (slip > 0.12 && speed > 0.25) ? driftScore + Math.round(slip * 18) : 0;
+
+  camX += (carX - dirX * 10.5 - camX) * 0.13;
+  camZ += (carZ - dirZ * 10.5 - camZ) * 0.13;
+
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(uProj, false, Mat4.perspective((65 + Math.min(16, speed * 15)) * Math.PI / 180, canvas.width / canvas.height, 0.1, 320));
+  gl.uniformMatrix4fv(uView, false, Mat4.lookAt(camX, 5.0, camZ, carX + dirX * 7, 1.2, carZ + dirZ * 7));
+  gl.uniform3f(uCamPos, camX, 5.0, camZ); gl.uniform3f(uCarPos, carX, 0.7, carZ); gl.uniform3f(uCarDir, dirX, -0.08, dirZ);
+
+  drawBox(0, -0.05, 0, 0, 0, 500, 0.1, 500, [0.08, 0.09, 0.12], 0);
+  for (const b of bollards) {
+    drawBox(b.x, 1.3, b.z, 0, 0, 0.7, 2.6, 0.7, b.cyan ? [0, 0.95, 1] : [1, 0.15, 0.55], 1);
+  }
+  for (const b of buildings) {
+    const c = b.cyan ? [0, 0.95, 1] : [1, 0.15, 0.55];
+    drawBox(b.x, b.h / 2, b.z, 0, 0, 14, b.h, 14, [0.06, 0.07, 0.11], 0);
+    drawBox(b.x, b.h - 2, b.z, 0, 0, 14.4, 0.8, 14.4, c, 1);
+  }
+
+  // Active Gold Checkpoint Gate
+  const cg = gates[curGate], cos = Math.cos(cg.rot), sin = Math.sin(cg.rot);
+  drawBox(cg.x - cos * 10, 3.5, cg.z + sin * 10, cg.rot, 0, 1.2, 7, 1.2, [1, 0.82, 0.15], 1);
+  drawBox(cg.x + cos * 10, 3.5, cg.z - sin * 10, cg.rot, 0, 1.2, 7, 1.2, [1, 0.82, 0.15], 1);
+  drawBox(cg.x, 7.2, cg.z, cg.rot, 0, 22, 0.8, 1.2, [1, 0.82, 0.15], 1);
+
+  // Sports Car
+  const roll = Math.max(-0.14, Math.min(0.14, lVel * 0.18));
+  drawBox(carX, 0.65, carZ, heading, roll, 2.1, 0.65, 4.5, [0.85, 0.08, 0.18], 0);
+  drawBox(carX + dirX * 0.1, 1.22, carZ + dirZ * 0.1, heading, roll, 1.65, 0.55, 2.0, [0.04, 0.05, 0.08], 0);
+  drawBox(carX - dirX * 2.0, 1.28, carZ - dirZ * 2.0, heading, roll, 2.15, 0.1, 0.45, [0, 0.95, 1], 1);
+  drawBox(carX + dirX * 2.26, 0.68, carZ + dirZ * 2.26, heading, roll, 1.8, 0.16, 0.1, [0.95, 0.98, 1], 1);
+  drawBox(carX - dirX * 2.26, 0.72, carZ - dirZ * 2.26, heading, roll, 1.85, 0.16, 0.1, [1, 0.15, 0.55], 1);
+  if (boost) drawBox(carX - dirX * 2.7, 0.45, carZ - dirZ * 2.7, heading, roll, 0.6, 0.35, 1.1, [0, 0.95, 1], 1);
+
+  document.getElementById("speed").textContent = Math.round(speed * 155);
+  document.getElementById("lapTime").textContent = ((performance.now() - lapStart) / 1000).toFixed(1);
+  document.getElementById("drift").textContent = driftScore;
+  document.getElementById("nitro").textContent = Math.round(nitro);
+}
+animate();
